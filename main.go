@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -18,6 +19,9 @@ const (
 	StateWinX       = 1
 	StateWinO       = 2
 	StateDraw       = 3
+
+	ScoreInf = 1000
+	ScoreWin = 100
 
 	BoardRow = 3
 	BoardCol = 3
@@ -32,6 +36,7 @@ type Game struct {
 	history [BoardRow*BoardCol + 1]Move
 	step    int
 	turn    rune
+	rng     *rand.Rand
 }
 
 func (g Game) printBoard() {
@@ -52,8 +57,11 @@ func (g Game) printBoard() {
 }
 
 func NewGame() Game {
+	source := rand.NewSource(time.Now().UnixNano())
+	rng := rand.New(source)
 	g := Game{
 		turn: PlayerX,
+		rng:  rng,
 	}
 
 	for i, row := range g.board {
@@ -76,43 +84,29 @@ func (g Game) isLegal(m Move) bool {
 }
 
 func (g Game) checkOutcome() int {
-	// check for rol and col
-	for i := range g.board {
-		if g.board[i][0] != Empty && g.board[i][0] == g.board[i][1] && g.board[i][1] == g.board[i][2] {
-			if g.board[i][0] == PlayerX {
-				return StateWinX
-			} else {
-				return StateWinO
-			}
-		}
-
-		if g.board[0][i] != Empty && g.board[0][i] == g.board[1][i] && g.board[1][i] == g.board[2][i] {
-			if g.board[0][i] == PlayerX {
-				return StateWinX
-			} else {
-				return StateWinO
-			}
-		}
+	lines := [][3]Move{
+		{{0, 0}, {0, 1}, {0, 2}},
+		{{1, 0}, {1, 1}, {1, 2}},
+		{{2, 0}, {2, 1}, {2, 2}},
+		{{0, 0}, {1, 0}, {2, 0}},
+		{{0, 1}, {1, 1}, {2, 1}},
+		{{0, 2}, {1, 2}, {2, 2}},
+		{{0, 0}, {1, 1}, {2, 2}},
+		{{0, 2}, {1, 1}, {2, 0}},
 	}
 
-	// check for diagnose
-	if g.board[0][0] != Empty && g.board[0][0] == g.board[1][1] && g.board[1][1] == g.board[2][2] {
-		if g.board[0][0] == PlayerX {
-			return StateWinX
-		} else {
+	for _, l := range lines {
+		a, b, c := l[0], l[1], l[2]
+		if g.board[a.r][a.c] != Empty &&
+			g.board[a.r][a.c] == g.board[b.r][b.c] &&
+			g.board[b.r][b.c] == g.board[c.r][c.c] {
+			if g.board[a.r][a.c] == PlayerX {
+				return StateWinX
+			}
 			return StateWinO
 		}
 	}
-
-	if g.board[0][2] != Empty && g.board[0][2] == g.board[1][1] && g.board[1][1] == g.board[2][0] {
-		if g.board[0][2] == PlayerX {
-			return StateWinX
-		} else {
-			return StateWinO
-		}
-	}
-
-	// check for all positions
+	// check for draw
 	for _, row := range g.board {
 		for _, val := range row {
 			if val == Empty {
@@ -156,9 +150,9 @@ func (g Game) minmax(depth int, alpha int, beta int) (int, int, int) {
 
 	switch state {
 	case StateWinX:
-		return 100 + depth, -1, -1
+		return ScoreWin + depth, -1, -1
 	case StateWinO:
-		return -100 - depth, -1, -1
+		return -ScoreWin - depth, -1, -1
 	case StateDraw:
 		return 0, -1, -1
 	}
@@ -168,50 +162,60 @@ func (g Game) minmax(depth int, alpha int, beta int) (int, int, int) {
 
 	switch g.turn {
 	case PlayerX:
-		bestScore = -1000 // X 分數越大越有贏面
+		bestScore = -ScoreInf // X 分數越大越有贏面
 	case PlayerO:
-		bestScore = 1000 // O 分數越小越有贏面
+		bestScore = ScoreInf // O 分數越小越有贏面
 	}
+
+	var moves []Move
 
 	for i := range 3 {
 		for j := range 3 {
-			nextG := g
-			newG, ok := nextG.makeMove(Move{i, j})
-			if !ok {
-				continue
-			}
-			nextG = newG
-
-			score, _, _ := nextG.minmax(depth-1, alpha, beta)
-			switch g.turn {
-			case PlayerX:
-				if score > bestScore {
-					bestScore = score
-					bestRow = i
-					bestCol = j
-				}
-
-				if score > alpha {
-					fmt.Printf("[*] update alpha: %d\n", score)
-					alpha = score
-				}
-			case PlayerO:
-				if score < bestScore {
-					bestScore = score
-					bestRow = i
-					bestCol = j
-				}
-
-				if score < beta {
-					fmt.Printf("[*] update beta: %d\n", score)
-					beta = score
-				}
-			}
-			if beta <= alpha {
-				return bestScore, bestRow, bestCol
+			if g.isLegal(Move{i, j}) {
+				moves = append(moves, Move{i, j})
 			}
 		}
 	}
+
+	g.rng.Shuffle(len(moves), func(i, j int) {
+		moves[i], moves[j] = moves[j], moves[i]
+	})
+
+	for _, m := range moves {
+		i, j := m.r, m.c
+		nextG := g
+		newG, _ := nextG.makeMove(m)
+		nextG = newG
+		score, _, _ := nextG.minmax(depth-1, alpha, beta)
+		switch g.turn {
+		case PlayerX:
+			if score > bestScore {
+				bestScore = score
+				bestRow = i
+				bestCol = j
+			}
+
+			if score > alpha {
+				fmt.Printf("[*] update alpha: %d\n", score)
+				alpha = score
+			}
+		case PlayerO:
+			if score < bestScore {
+				bestScore = score
+				bestRow = i
+				bestCol = j
+			}
+
+			if score < beta {
+				fmt.Printf("[*] update beta: %d\n", score)
+				beta = score
+			}
+		}
+		if beta <= alpha {
+			return bestScore, bestRow, bestCol
+		}
+	}
+
 	return bestScore, bestRow, bestCol
 }
 
@@ -230,7 +234,7 @@ func main() {
 	g := NewGame()
 
 	var human rune
-	if rand.Intn(2) != 1 {
+	if g.rng.Intn(2) != 1 {
 		human = PlayerX
 	} else {
 		human = PlayerO
@@ -269,7 +273,7 @@ func main() {
 			}
 			g = newG
 		} else {
-			_, r, c := g.minmax(depth, -1000, 1000)
+			_, r, c := g.minmax(depth, -ScoreInf, ScoreInf)
 			newG, ok := g.makeMove(Move{r, c})
 			if !ok {
 				g.printBoard()
