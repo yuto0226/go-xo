@@ -1,0 +1,282 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"math/rand"
+	"os"
+	"strconv"
+	"strings"
+)
+
+const (
+	PlayerX = 'X'
+	PlayerO = 'O'
+	Empty   = '.'
+
+	StateInProgress = 0
+	StateWinX       = 1
+	StateWinO       = 2
+	StateDraw       = 3
+
+	BoardRow = 3
+	BoardCol = 3
+)
+
+type Game struct {
+	board   [BoardRow][BoardCol]rune
+	history [BoardRow*BoardCol + 1][2]int
+	step    int
+	turn    rune
+}
+
+func (g Game) printBoard() {
+	fmt.Print("\033[2J\033[H")
+	fmt.Print("\n  ")
+	for i := range BoardCol {
+		fmt.Printf("%d ", i)
+	}
+	fmt.Println()
+
+	for i, row := range g.board {
+		fmt.Printf("%d ", i)
+		for _, r := range row {
+			fmt.Printf("%c ", r)
+		}
+		fmt.Println()
+	}
+}
+
+func NewGame() Game {
+	g := Game{
+		turn: PlayerX,
+	}
+
+	for i, row := range g.board {
+		for j := range row {
+			g.board[i][j] = Empty
+		}
+	}
+
+	for i := range g.history {
+		g.history[i][0] = 0
+		g.history[i][1] = 0
+	}
+
+	g.step = 0
+
+	return g
+}
+
+func (g Game) isLegal(r int, c int) bool {
+	return r < 3 && c < 3 && r >= 0 && c >= 0 && g.board[r][c] == Empty
+}
+
+func (g Game) checkOutcome() int {
+	// check for rol and col
+	for i := range g.board {
+		if g.board[i][0] != Empty && g.board[i][0] == g.board[i][1] && g.board[i][1] == g.board[i][2] {
+			if g.board[i][0] == PlayerX {
+				return StateWinX
+			} else {
+				return StateWinO
+			}
+		}
+
+		if g.board[0][i] != Empty && g.board[0][i] == g.board[1][i] && g.board[1][i] == g.board[2][i] {
+			if g.board[0][i] == PlayerX {
+				return StateWinX
+			} else {
+				return StateWinO
+			}
+		}
+	}
+
+	// check for diagnose
+	if g.board[0][0] != Empty && g.board[0][0] == g.board[1][1] && g.board[1][1] == g.board[2][2] {
+		if g.board[0][0] == PlayerX {
+			return StateWinX
+		} else {
+			return StateWinO
+		}
+	}
+
+	if g.board[0][2] != Empty && g.board[0][2] == g.board[1][1] && g.board[1][1] == g.board[2][0] {
+		if g.board[0][2] == PlayerX {
+			return StateWinX
+		} else {
+			return StateWinO
+		}
+	}
+
+	// check for all positions
+	for _, row := range g.board {
+		for _, val := range row {
+			if val == Empty {
+				return StateInProgress
+			}
+		}
+	}
+
+	return StateDraw
+}
+
+func (g Game) makeMove(r int, c int) (Game, bool) {
+	if !g.isLegal(r, c) {
+		return g, false
+	}
+
+	g.board[r][c] = g.turn
+	g.history[g.step][0] = r
+	g.history[g.step][1] = c
+	g.step++
+
+	if g.turn == PlayerX {
+		g.turn = PlayerO
+	} else {
+		g.turn = PlayerX
+	}
+	return g, true
+}
+
+func (g Game) unMake() Game {
+	g.history[g.step][0] = -1
+	g.history[g.step][1] = -1
+	g.step--
+	return g
+}
+
+func (g Game) minmax(depth int) (int, int, int) {
+	if depth == 0 {
+		return 0, -1, -1
+	}
+
+	state := g.checkOutcome()
+
+	switch state {
+	case StateWinX:
+		return 100 + depth, -1, -1
+	case StateWinO:
+		return -100 - depth, -1, -1
+	case StateDraw:
+		return 0, -1, -1
+	}
+
+	var bestScore int
+	bestRow, bestCol := -1, -1
+
+	switch g.turn {
+	case PlayerX:
+		bestScore = -1000 // X 分數越大越有贏面
+	case PlayerO:
+		bestScore = 1000 // O 分數越小越有贏面
+	}
+
+	for i := range 3 {
+		for j := range 3 {
+			nextG := g
+			newG, ok := nextG.makeMove(i, j)
+			if !ok {
+				continue
+			}
+			nextG = newG
+
+			score, _, _ := nextG.minmax(depth - 1)
+			switch g.turn {
+			case PlayerX:
+				if score > bestScore {
+					bestScore = score
+					bestRow = i
+					bestCol = j
+				}
+			case PlayerO:
+				if score < bestScore {
+					bestScore = score
+					bestRow = i
+					bestCol = j
+				}
+			}
+		}
+	}
+	return bestScore, bestRow, bestCol
+}
+
+func main() {
+	reader := bufio.NewReader(os.Stdin)
+
+	fmt.Print("[*] 輸入難度 1 ~ 4: ")
+	input, _ := reader.ReadString('\n')
+	input = strings.TrimSpace(input)
+	depth, err := strconv.Atoi(input)
+	if err != nil {
+		fmt.Println("[!] 難度輸入錯誤, 大魔王模式")
+		depth = 10
+	}
+
+	g := NewGame()
+
+	var human rune
+	if rand.Intn(2) != 1 {
+		human = PlayerX
+	} else {
+		human = PlayerO
+	}
+
+	for {
+		if g.turn == human {
+			g.printBoard()
+			fmt.Printf("You are %c\n", g.turn)
+			fmt.Print("pos: ")
+			input, _ := reader.ReadString('\n')
+			input = strings.TrimSpace(input)
+			parts := strings.Split(input, " ")
+
+			if len(parts) != 2 {
+				g.printBoard()
+				fmt.Println("[!] 格式錯誤，請重新輸入")
+				continue
+			}
+
+			row, errR := strconv.Atoi(parts[0])
+			col, errC := strconv.Atoi(parts[1])
+
+			if errR != nil || errC != nil {
+				g.printBoard()
+				fmt.Println("[!] 無效的數字，請重新輸入")
+				continue
+			}
+
+			newG, ok := g.makeMove(row, col)
+
+			if !ok {
+				g.printBoard()
+				fmt.Println("[!] 不合法的移動，請重新輸入")
+				continue
+			}
+			g = newG
+		} else {
+			_, r, c := g.minmax(depth)
+			newG, ok := g.makeMove(r, c)
+			if !ok {
+				g.printBoard()
+				fmt.Println("[-] AI 亂下")
+				continue
+			}
+			g = newG
+		}
+
+		state := g.checkOutcome()
+		if state != StateInProgress {
+			g.printBoard()
+			switch state {
+			case StateWinX:
+				fmt.Println("[+] X win the game")
+			case StateWinO:
+				fmt.Println("[+] O win the game")
+			case StateDraw:
+				fmt.Println("[*] this game draw")
+			}
+			break
+		}
+	}
+}
