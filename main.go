@@ -23,9 +23,13 @@ const (
 	BoardCol = 3
 )
 
+type Move struct {
+	r, c int
+}
+
 type Game struct {
 	board   [BoardRow][BoardCol]rune
-	history [BoardRow*BoardCol + 1][2]int
+	history [BoardRow*BoardCol + 1]Move
 	step    int
 	turn    rune
 }
@@ -59,8 +63,7 @@ func NewGame() Game {
 	}
 
 	for i := range g.history {
-		g.history[i][0] = 0
-		g.history[i][1] = 0
+		g.history[i] = Move{-1, -1}
 	}
 
 	g.step = 0
@@ -68,8 +71,8 @@ func NewGame() Game {
 	return g
 }
 
-func (g Game) isLegal(r int, c int) bool {
-	return r < 3 && c < 3 && r >= 0 && c >= 0 && g.board[r][c] == Empty
+func (g Game) isLegal(m Move) bool {
+	return m.r < 3 && m.c < 3 && m.r >= 0 && m.c >= 0 && g.board[m.r][m.c] == Empty
 }
 
 func (g Game) checkOutcome() int {
@@ -121,14 +124,13 @@ func (g Game) checkOutcome() int {
 	return StateDraw
 }
 
-func (g Game) makeMove(r int, c int) (Game, bool) {
-	if !g.isLegal(r, c) {
+func (g Game) makeMove(m Move) (Game, bool) {
+	if !g.isLegal(m) {
 		return g, false
 	}
 
-	g.board[r][c] = g.turn
-	g.history[g.step][0] = r
-	g.history[g.step][1] = c
+	g.board[m.r][m.c] = g.turn
+	g.history[g.step] = m
 	g.step++
 
 	if g.turn == PlayerX {
@@ -140,13 +142,12 @@ func (g Game) makeMove(r int, c int) (Game, bool) {
 }
 
 func (g Game) unMake() Game {
-	g.history[g.step][0] = -1
-	g.history[g.step][1] = -1
+	g.history[g.step] = Move{-1, -1}
 	g.step--
 	return g
 }
 
-func (g Game) minmax(depth int) (int, int, int) {
+func (g Game) minmax(depth int, alpha int, beta int) (int, int, int) {
 	if depth == 0 {
 		return 0, -1, -1
 	}
@@ -175,13 +176,13 @@ func (g Game) minmax(depth int) (int, int, int) {
 	for i := range 3 {
 		for j := range 3 {
 			nextG := g
-			newG, ok := nextG.makeMove(i, j)
+			newG, ok := nextG.makeMove(Move{i, j})
 			if !ok {
 				continue
 			}
 			nextG = newG
 
-			score, _, _ := nextG.minmax(depth - 1)
+			score, _, _ := nextG.minmax(depth-1, alpha, beta)
 			switch g.turn {
 			case PlayerX:
 				if score > bestScore {
@@ -189,12 +190,25 @@ func (g Game) minmax(depth int) (int, int, int) {
 					bestRow = i
 					bestCol = j
 				}
+
+				if score > alpha {
+					fmt.Printf("[*] update alpha: %d\n", score)
+					alpha = score
+				}
 			case PlayerO:
 				if score < bestScore {
 					bestScore = score
 					bestRow = i
 					bestCol = j
 				}
+
+				if score < beta {
+					fmt.Printf("[*] update beta: %d\n", score)
+					beta = score
+				}
+			}
+			if beta <= alpha {
+				return bestScore, bestRow, bestCol
 			}
 		}
 	}
@@ -246,7 +260,7 @@ func main() {
 				continue
 			}
 
-			newG, ok := g.makeMove(row, col)
+			newG, ok := g.makeMove(Move{row, col})
 
 			if !ok {
 				g.printBoard()
@@ -255,8 +269,8 @@ func main() {
 			}
 			g = newG
 		} else {
-			_, r, c := g.minmax(depth)
-			newG, ok := g.makeMove(r, c)
+			_, r, c := g.minmax(depth, -1000, 1000)
+			newG, ok := g.makeMove(Move{r, c})
 			if !ok {
 				g.printBoard()
 				fmt.Println("[-] AI 亂下")
